@@ -47,6 +47,18 @@ The emailed brief is a `multipart/alternative` message: a formatted **HTML**
 version (real tables, branded styling) with the plain-text markdown as a
 fallback for clients that don't render HTML. No extra configuration needed.
 
+### Predicted race times
+
+The brief shows a "Predicted race times" table — your projected 5K, 10K, half,
+and marathon (the goal) from current fitness. Each is the median of Riegel
+projections from your recent best-efforts (using only efforts at or below the
+target distance, floored at any actual result at that distance), with a note on
+how fresh the data is.
+
+> Strava's own Performance Predictions are a mobile-only feature and are **not**
+> exposed in the public API v3, so this is a transparent Riegel-based
+> equivalent rather than Strava's ML numbers.
+
 ### Trend section
 
 Near the top of the brief, a "Trend — are you improving?" section

@@ -52,6 +52,18 @@ class TestRenderHtml(unittest.TestCase):
         html = B.render_html([run("2026-07-13", 10)], self.today)  # no efforts
         self.assertIn("No qualifying best-effort data", html)
 
+    def test_predicted_race_times_replaces_old_section(self):
+        self.assertIn("Predicted race times", self.html)
+        for d in ("5K", "10K", "Half-Marathon", "Marathon (goal)"):
+            self.assertIn(d, self.html)
+        self.assertIn("Based on", self.html)          # provenance note
+        # Old per-effort→marathon section is gone.
+        self.assertNotIn("Race predictions", self.html)
+        self.assertNotIn("→ Marathon", self.html)
+        md = B.render_markdown(self.runs, self.today, self.report)
+        self.assertIn("## Predicted race times", md)
+        self.assertIn("Marathon (goal)", md)
+
     def test_trend_section_present(self):
         self.assertIn("Trend — are you improving?", self.html)   # HTML header
         self.assertIn("Trajectory", self.html)                  # delta KPI, not a 2nd projection

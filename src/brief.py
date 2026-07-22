@@ -37,8 +37,7 @@ def render_markdown(runs: list[dict], today: date,
                     report: C.CoachReport | None = None) -> str:
     r = report or C.build_report(runs, today)
     weeks = M.weekly_volume(runs)
-    efforts = M.best_efforts(runs)
-    preds = M.marathon_predictions(efforts)
+    race_times = M.predict_race_times(runs, today)
 
     lines: list[str] = []
     lines.append(f"# Sub-3 Marathon Brief — {today:%b %d, %Y}")
@@ -65,17 +64,22 @@ def render_markdown(runs: list[dict], today: date,
         lines.append(f"{i}. {rec}")
     lines.append("")
 
-    lines.append("## Race predictions (Riegel)")
-    if preds:
-        lines.append("| Effort | Pace | When | → Marathon |")
-        lines.append("|---|---|---|---|")
-        for p in preds:
-            e = p.from_effort
-            when = f"{e.source_date:%b %d}" if e.source_date else "?"
-            lines.append(f"| {e.distance_name} | {M.fmt_pace(e.pace_per_mile)} | "
-                         f"{when} | {M.fmt_duration(p.marathon_seconds)} |")
+    lines.append("## Predicted race times")
+    if race_times:
+        lines.append("| Distance | Time | Pace |")
+        lines.append("|---|---|---|")
+        for rp in race_times.predictions:
+            name = f"{rp.distance_name} (goal)" if rp.distance_name == "Marathon" \
+                else rp.distance_name
+            lines.append(f"| {name} | {M.fmt_duration(rp.seconds)} | "
+                         f"{M.fmt_pace(rp.pace_per_mile)} |")
+        if race_times.as_of:
+            scope = "recent" if race_times.used_recent_only else "all-time (stale)"
+            lines.append("")
+            lines.append(f"_Based on {scope} efforts through "
+                         f"{race_times.as_of:%b %d}._")
     else:
-        lines.append("_No qualifying best-effort data yet._")
+        lines.append("_No qualifying best-effort data yet — log a hard effort._")
     lines.append("")
 
     lines.append("## Weekly volume")
@@ -228,7 +232,7 @@ def render_html(runs: list[dict], today: date,
     """
     r = report or C.build_report(runs, today)
     weeks = M.weekly_volume(runs)
-    preds = M.marathon_predictions(M.best_efforts(runs))
+    race_times = M.predict_race_times(runs, today)
 
     p: list[str] = []
     p.append('<!doctype html><html lang="en"><body '
@@ -272,16 +276,21 @@ def render_html(runs: list[dict], today: date,
                        for rec in r.recommendations)
              + '</ol>')
 
-    p.append(_h2("Race predictions (Riegel)"))
-    if preds:
-        rows = [[e.distance_name, M.fmt_pace(e.pace_per_mile),
-                 f"{e.source_date:%b %d}" if e.source_date else "?",
-                 M.fmt_duration(pr.marathon_seconds)]
-                for pr in preds for e in [pr.from_effort]]
-        p.append(_html_table(["Effort", "Pace", "When", "→ Marathon"], rows))
+    p.append(_h2("Predicted race times"))
+    if race_times:
+        rows = [[f"{rp.distance_name} (goal)" if rp.distance_name == "Marathon"
+                 else rp.distance_name,
+                 M.fmt_duration(rp.seconds), M.fmt_pace(rp.pace_per_mile)]
+                for rp in race_times.predictions]
+        p.append(_html_table(["Distance", "Time", "Pace"], rows))
+        if race_times.as_of:
+            scope = "recent" if race_times.used_recent_only else "all-time (stale)"
+            p.append('<p style="font-size:12px;color:#888888;margin:0 0 20px;">'
+                     f'Based on {scope} efforts through '
+                     f'{escape(f"{race_times.as_of:%b %d}")}.</p>')
     else:
         p.append('<p style="font-size:14px;color:#666666;">'
-                 'No qualifying best-effort data yet.</p>')
+                 'No qualifying best-effort data yet — log a hard effort.</p>')
 
     p.append(_h2("Weekly volume"))
     vol_rows = [[f"{w.week_start:%b %d}", f"{w.miles:.1f}", str(w.runs),
