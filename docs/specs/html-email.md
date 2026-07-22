@@ -1,7 +1,7 @@
 # Spec: HTML coaching-brief email
 
-- **Status:** planned
-- **Epic:** [#5 epic: HTML email brief](https://github.com/alexturnbull7/strava-marathon-coach/issues/5)
+- **Status:** shipped (2026-07-22)
+- **Epic:** [#5 epic: HTML email brief](https://github.com/alexturnbull7/strava-marathon-coach/issues/5) (closed)
 - **Created:** 2026-07-22
 
 ## Goal
