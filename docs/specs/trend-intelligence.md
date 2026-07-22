@@ -1,6 +1,6 @@
 # Spec: Trend intelligence section
 
-- **Status:** in progress
+- **Status:** in review (PR open)
 - **Epic:** [#10 epic: Trend intelligence in coaching brief](https://github.com/alexturnbull7/strava-marathon-coach/issues/10)
 - **Created:** 2026-07-22
 

@@ -47,6 +47,21 @@ The emailed brief is a `multipart/alternative` message: a formatted **HTML**
 version (real tables, branded styling) with the plain-text markdown as a
 fallback for clients that don't render HTML. No extra configuration needed.
 
+### Trend section
+
+Near the top of the brief, a "Trend — are you improving?" section
+(`src/trends.py`) shows an 8-week **retrospective** view — the marathon
+projection recomputed as of each past week, so you can see the trajectory:
+
+- **Trajectory** — how much the projection has improved over the window
+- **Acute:chronic workload ratio** — flags an injury-risk volume spike (>1.5)
+  or detraining (<0.8); shown only when triggered
+- **Long-run progression** toward the 20mi target
+- **Stagnation** — flags when the projection has plateaued
+
+The projection trend renders as a static HTML bar sparkline (email-safe — Gmail
+strips inline SVG, so no `<svg>` is used).
+
 ## Daily email at noon (launchd)
 
 1. **Add email creds to `.env`** (see `.env.example`). For Gmail, create an

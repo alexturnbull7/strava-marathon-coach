@@ -13,6 +13,7 @@ from html import escape
 
 from . import coach as C
 from . import metrics as M
+from . import trends as T
 from .analyze import _fetch
 from .config import ROOT
 from .strava_client import StravaError
@@ -54,6 +55,9 @@ def render_markdown(runs: list[dict], today: date,
                      f" ({status})")
     lines.append(f"- **Recent volume:** {r.avg_mpw:.0f} mi/wk (4-wk avg) · "
                  f"peak long run {r.peak_long_run:.0f} mi")
+    lines.append("")
+
+    lines.extend(_trend_markdown(T.build_trend(runs, today)))
     lines.append("")
 
     lines.append("## Priorities")
@@ -107,6 +111,114 @@ def _h2(text: str) -> str:
             f'border-bottom:2px solid {ACCENT};">{escape(text)}</h2>')
 
 
+def _trend_markdown(tr: "T.TrendReport") -> list[str]:
+    lines = ["## Trend — are you improving?"]
+    proj_pts = [p for p in tr.points if p.projection_seconds is not None]
+    if proj_pts:
+        if tr.improving and tr.projection_delta_seconds is not None:
+            status = (f"{M.fmt_duration(abs(tr.projection_delta_seconds))} faster "
+                      f"over {len(proj_pts)} wks")
+        elif tr.stagnating:
+            status = "flat lately"
+        else:
+            status = "holding steady"
+        # Trajectory (delta) only — the absolute projection is in the header.
+        lines.append(f"- **Trajectory:** {status}")
+    acw = f"{tr.acwr:.1f}" if tr.acwr is not None else "—"
+    lines.append(f"- **Volume:** acute {tr.acute_miles:.0f} vs chronic "
+                 f"{tr.chronic_miles:.0f} mi (A:C {acw})")
+    lines.append(f"- **Long run:** {tr.peak_long_run:.0f} / "
+                 f"{tr.long_run_target:.0f} mi target")
+    if tr.acwr_status == "high":
+        lines.append(f"- **Injury watch:** ramp high (A:C {acw}) — ease the jump.")
+    elif tr.acwr_status == "low":
+        lines.append(f"- **Note:** volume dropped (A:C {acw}) — detraining risk.")
+    if tr.stagnating:
+        lines.append(f"- **Stagnation:** projection flat over the last "
+                     f"{T.STAGNATION_WEEKS} weeks.")
+    gaps = [p for p in tr.points if p.gap_seconds is not None]
+    if len(gaps) >= 2:
+        spark = " · ".join(f"{p.gap_seconds / 60:.0f}" for p in gaps)
+        lines.append(f"- **Gap to sub-3 (min), by week:** {spark}")
+    return lines
+
+
+def _trend_bars_html(points: list) -> str:
+    """Email-safe bar 'sparkline' (table+divs). Gmail strips inline SVG, so
+    this is built from HTML cells with pixel heights instead."""
+    have = [p for p in points if p.gap_seconds is not None]
+    if len(have) < 2:
+        return ('<p style="font-size:13px;color:#666666;">'
+                'Not enough history yet for a trend.</p>')
+    mins = [max(0.0, p.gap_seconds / 60) for p in have]
+    hi = max(mins) or 1.0
+    cells = []
+    for p, gm in zip(have, mins):
+        h = max(4, round(58 * gm / hi))
+        cells.append(
+            f'<td style="vertical-align:bottom;text-align:center;padding:0 3px;">'
+            f'<div style="height:{h}px;background:{ACCENT};'
+            f'border-radius:2px 2px 0 0;"></div>'
+            f'<div style="font-size:10px;color:#999999;margin-top:4px;">'
+            f'{escape(f"{p.week_start:%m/%d}")}</div></td>')
+    return ('<div style="font-size:12px;color:#666666;margin:6px 0 2px;">'
+            'Gap to sub-3 by week (shorter = closer)</div>'
+            '<table role="presentation" cellpadding="0" cellspacing="0" '
+            'style="width:100%;border-collapse:collapse;">'
+            f'<tr>{"".join(cells)}</tr></table>')
+
+
+def _trend_html(tr: "T.TrendReport") -> str:
+    proj_pts = [p for p in tr.points if p.projection_seconds is not None]
+    parts = [_h2("Trend — are you improving?")]
+
+    kpis = []
+    if proj_pts:
+        if tr.improving and tr.projection_delta_seconds is not None:
+            val = escape(M.fmt_duration(abs(tr.projection_delta_seconds)))
+            sub = (f'<span style="color:#0CA30C;">faster over '
+                   f'{len(proj_pts)} wks</span>')
+        elif tr.stagnating:
+            val, sub = "flat", '<span style="color:#BA7517;">last 3 wks</span>'
+        else:
+            val, sub = "holding", '<span style="color:#888888;">steady</span>'
+        # Trajectory (delta) — absolute projection lives in the header meta.
+        kpis.append(("Trajectory", val, sub))
+    kpis.append(("Weekly volume", f"{tr.acute_miles:.0f} mi",
+                 f'A:C {tr.acwr:.1f}' if tr.acwr is not None else "A:C —"))
+    pct = (tr.peak_long_run / tr.long_run_target * 100) if tr.long_run_target else 0
+    kpis.append(("Longest run", f"{tr.peak_long_run:.0f} mi",
+                 f"{pct:.0f}% to {tr.long_run_target:.0f}mi"))
+
+    tds = "".join(
+        f'<td style="width:33%;vertical-align:top;padding:0 6px;">'
+        f'<div style="background:#f4f2ec;border-radius:8px;padding:10px 12px;">'
+        f'<div style="font-size:12px;color:#8a8a8a;">{escape(label)}</div>'
+        f'<div style="font-size:22px;font-weight:600;color:#1a1a1a;margin:2px 0;">'
+        f'{val}</div><div style="font-size:12px;">{sub}</div></div></td>'
+        for label, val, sub in kpis)
+    parts.append('<table role="presentation" cellpadding="0" cellspacing="0" '
+                 'style="width:100%;border-collapse:collapse;margin:8px 0 12px;">'
+                 f'<tr>{tds}</tr></table>')
+
+    parts.append(_trend_bars_html(tr.points))
+
+    flags = []
+    if tr.acwr_status == "high":
+        flags.append(f"Volume ramp high (A:C {tr.acwr:.1f}) — ease the jump to "
+                     f"avoid injury.")
+    elif tr.acwr_status == "low":
+        flags.append(f"Volume dropped (A:C {tr.acwr:.1f}) — watch for detraining.")
+    if tr.stagnating:
+        flags.append(f"Projection flat over the last {T.STAGNATION_WEEKS} weeks.")
+    for msg in flags:
+        parts.append('<div style="background:#faeeda;color:#633806;'
+                     'padding:8px 12px;border-radius:8px;font-size:13px;'
+                     f'margin-top:8px;">{escape(msg)}</div>')
+
+    return "".join(parts)
+
+
 def render_html(runs: list[dict], today: date,
                 report: C.CoachReport | None = None) -> str:
     """Email-safe HTML brief, built directly from the CoachReport (not markdown).
@@ -150,6 +262,8 @@ def render_html(runs: list[dict], today: date,
     p.append('<div style="font-size:14px;color:#444444;line-height:1.7;'
              'margin-bottom:20px;">' + "".join(f"<div>{m}</div>" for m in meta)
              + '</div>')
+
+    p.append(_trend_html(T.build_trend(runs, today)))
 
     p.append(_h2("Priorities"))
     p.append('<ol style="font-size:14px;line-height:1.6;color:#222222;'

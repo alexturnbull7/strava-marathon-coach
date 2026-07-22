@@ -34,8 +34,8 @@ class TestRenderHtml(unittest.TestCase):
         # The whole point: tables are real <table>s, not markdown pipes.
         self.assertNotIn("|", self.html)
         self.assertNotIn("##", self.html)
-        # Real table structure: 2 tables, header + body cells present.
-        self.assertEqual(self.html.count("<table"), 2)
+        # Real table structure: predictions + volume (+ trend KPIs) as tables.
+        self.assertGreaterEqual(self.html.count("<table"), 2)
         self.assertIn("<th", self.html)
         self.assertGreaterEqual(self.html.count("<td"), 8)
 
@@ -51,6 +51,30 @@ class TestRenderHtml(unittest.TestCase):
     def test_no_projection_shows_fallback(self):
         html = B.render_html([run("2026-07-13", 10)], self.today)  # no efforts
         self.assertIn("No qualifying best-effort data", html)
+
+    def test_trend_section_present(self):
+        self.assertIn("Trend — are you improving?", self.html)   # HTML header
+        self.assertIn("Trajectory", self.html)                  # delta KPI, not a 2nd projection
+        md = B.render_markdown(self.runs, self.today, self.report)
+        self.assertIn("## Trend — are you improving?", md)        # markdown header
+        self.assertIn("**Trajectory:**", md)
+        # Sparkline must be email-safe (no inline SVG — Gmail strips it).
+        self.assertNotIn("<svg", self.html)
+
+    def test_sparkline_renders_with_multi_week_history(self):
+        # Efforts across weeks so ≥2 retrospective projections exist.
+        today = date(2026, 8, 20)
+        weeks = ["2026-07-06", "2026-07-13", "2026-07-20", "2026-07-27", "2026-08-03"]
+        runs = [run(w, 30) for w in weeks]
+        runs[0]["best_efforts"] = [{"name": "5K", "elapsed_time": 1300,
+                                    "moving_time": 1300}]
+        runs[-1]["best_efforts"] = [{"name": "5K", "elapsed_time": 1150,
+                                     "moving_time": 1150}]
+        html = B.render_html(runs, today)
+        md = B.render_markdown(runs, today)
+        self.assertIn("Gap to sub-3 by week", html)
+        self.assertIn("Gap to sub-3 (min), by week", md)
+        self.assertNotIn("<svg", html)
 
     def test_escapes_dynamic_text(self):
         # A recommendation containing a stray angle bracket must be escaped.
