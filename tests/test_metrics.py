@@ -1,4 +1,5 @@
 """Unit tests for pure analysis functions."""
+import statistics
 import unittest
 from datetime import date
 
@@ -198,6 +199,69 @@ class TestPredictionSummary(unittest.TestCase):
 
     def test_empty(self):
         self.assertIsNone(M.summarize_prediction([]))
+
+
+class TestPredictRaceTimes(unittest.TestCase):
+    def _run(self, d, efforts):
+        return {"start_date_local": f"{d}T07:00:00Z",
+                "best_efforts": [{"name": n, "elapsed_time": e, "moving_time": e}
+                                 for n, e in efforts]}
+
+    def test_predicts_all_four_distances_increasing(self):
+        runs = [self._run("2026-07-13", [("5K", 1200), ("10K", 2500)])]
+        rt = M.predict_race_times(runs, date(2026, 7, 21))
+        self.assertTrue(rt)
+        names = [p.distance_name for p in rt.predictions]
+        self.assertEqual(names, ["5K", "10K", "Half-Marathon", "Marathon"])
+        secs = [p.seconds for p in rt.predictions]
+        self.assertEqual(secs, sorted(secs))                 # longer = slower
+        self.assertGreater(rt.predictions[-1].seconds,
+                           rt.predictions[0].seconds * 8)    # marathon >> 5K
+
+    def test_marathon_is_median_of_riegel_projections(self):
+        efforts = [("5K", 1200), ("10K", 2500), ("Half-Marathon", 5600)]
+        runs = [self._run("2026-07-13", efforts)]
+        rt = M.predict_race_times(runs, date(2026, 7, 21))
+        marathon = next(p for p in rt.predictions if p.distance_name == "Marathon")
+        expected = statistics.median([
+            M.riegel(s, dict(zip(["5K", "10K", "Half-Marathon"],
+                                 [5000.0, 10000.0, 21097.5]))[n], M.MARATHON_M)
+            for n, s in efforts])
+        self.assertAlmostEqual(marathon.seconds, expected, places=3)
+
+    def test_recency_flag_and_fallback(self):
+        recent = [self._run("2026-07-13", [("5K", 1200)])]
+        self.assertTrue(M.predict_race_times(recent, date(2026, 7, 21))
+                        .used_recent_only)
+        stale = [self._run("2026-01-01", [("5K", 1200)])]
+        rt = M.predict_race_times(stale, date(2026, 7, 21))
+        self.assertFalse(rt.used_recent_only)   # fell back to all efforts
+        self.assertTrue(rt)                      # still predicts
+
+    def test_no_efforts_is_empty(self):
+        rt = M.predict_race_times([{"start_date_local": "2026-07-13T07:00:00Z",
+                                    "distance": 10000}], date(2026, 7, 21))
+        self.assertFalse(rt)
+        self.assertEqual(rt.predictions, [])
+
+    def test_marathon_row_matches_header_projection(self):
+        # The predicted-Marathon row must equal the coach's header projection —
+        # both are median-of-Riegel over the same recent efforts.
+        from src import coach as C
+        runs = [self._run("2026-07-13", [("5K", 1200), ("10K", 2500)])]
+        today = date(2026, 7, 21)
+        marathon = next(p for p in M.predict_race_times(runs, today).predictions
+                        if p.distance_name == "Marathon")
+        report = C.build_report(runs, today)
+        self.assertAlmostEqual(marathon.seconds, report.projection_seconds, 3)
+
+    def test_never_slower_than_actual_same_distance_effort(self):
+        # Strong 5K + weak mile: predicted 5K must not read slower than the
+        # actual 5K (floored), despite the pessimistic mile->5K projection.
+        runs = [self._run("2026-07-13", [("1 mile", 420), ("5K", 1200)])]
+        five_k = next(p for p in M.predict_race_times(runs, date(2026, 7, 21))
+                      .predictions if p.distance_name == "5K")
+        self.assertLessEqual(five_k.seconds, 1200)
 
 
 if __name__ == "__main__":

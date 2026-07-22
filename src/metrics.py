@@ -293,3 +293,76 @@ def summarize_prediction(preds: list[Prediction],
         used_recent_only=used_recent,
         basis=basis,
     )
+
+
+# Standard race distances we predict times for, shortest first (meters).
+RACE_DISTANCES = [
+    ("5K", 5000.0),
+    ("10K", 10000.0),
+    ("Half-Marathon", 21097.5),
+    ("Marathon", MARATHON_M),
+]
+
+
+@dataclass
+class RacePrediction:
+    distance_name: str
+    distance_m: float
+    seconds: float
+
+    @property
+    def pace_per_mile(self) -> float:
+        return pace_per_mile(self.distance_m, self.seconds)
+
+
+@dataclass
+class RaceTimes:
+    predictions: list[RacePrediction]   # one per RACE_DISTANCES, shortest first
+    as_of: date | None                  # latest effort date used (provenance)
+    used_recent_only: bool
+
+    def __bool__(self) -> bool:
+        return bool(self.predictions)
+
+
+def predict_race_times(runs: list[dict], today: date | None = None,
+                       recent_days: int = 56) -> RaceTimes:
+    """Predicted time + pace for each standard race distance from current fitness.
+
+    For each distance, the prediction is the MEDIAN of Riegel projections from
+    efforts at or below that distance (Riegel is only valid extrapolating
+    longer-from-shorter), robust to a single stale or sub-maximal effort, and
+    floored at any actual effort at that distance so it never reads slower than
+    a demonstrated result. Prefers efforts from the last `recent_days`, falling
+    back to all efforts (flagged) when none are recent. Empty when no efforts.
+
+    (Strava's own Performance Predictions are mobile-only and not exposed in the
+    public API, so this is our transparent Riegel-based equivalent.)
+    """
+    efforts = list(best_efforts(runs).values())
+    if not efforts:
+        return RaceTimes(predictions=[], as_of=None, used_recent_only=False)
+
+    used_recent = False
+    src = efforts
+    if today is not None:
+        cutoff = today - timedelta(days=recent_days)
+        recent = [e for e in efforts if e.source_date and e.source_date >= cutoff]
+        if recent:
+            src, used_recent = recent, True
+
+    preds = []
+    for name, dist in RACE_DISTANCES:
+        # Riegel only holds extrapolating longer-from-shorter, so predict each
+        # distance from efforts at or below it (fall back to all if none exist).
+        eligible = [e for e in src if e.distance_m <= dist] or src
+        secs = statistics.median(
+            [riegel(e.seconds, e.distance_m, dist) for e in eligible])
+        # Never predict slower than an actual recent effort at this distance.
+        same = next((e for e in src if abs(e.distance_m - dist) < 1.0), None)
+        if same is not None:
+            secs = min(secs, float(same.seconds))
+        preds.append(RacePrediction(distance_name=name, distance_m=dist,
+                                    seconds=secs))
+    as_of = max((e.source_date for e in src if e.source_date), default=None)
+    return RaceTimes(predictions=preds, as_of=as_of, used_recent_only=used_recent)
