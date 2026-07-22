@@ -72,5 +72,38 @@ class TestSend(unittest.TestCase):
         self.assertFalse(server.quit_called)
 
 
+class TestMultipart(unittest.TestCase):
+    def test_no_html_stays_single_part_plain(self):
+        msg = build_message("S", "plain body", cfg())
+        self.assertFalse(msg.is_multipart())
+        self.assertEqual(msg.get_content_type(), "text/plain")
+        self.assertIn("plain body", msg.get_content())
+
+    def test_html_produces_multipart_alternative_plain_first(self):
+        msg = build_message("S", "plain body", cfg(),
+                            html="<html><body><p>hi</p></body></html>")
+        self.assertTrue(msg.is_multipart())
+        self.assertEqual(msg.get_content_type(), "multipart/alternative")
+        parts = list(msg.iter_parts())
+        self.assertEqual(len(parts), 2)
+        # Plain must come first so non-HTML clients fall back correctly.
+        self.assertEqual(parts[0].get_content_type(), "text/plain")
+        self.assertEqual(parts[1].get_content_type(), "text/html")
+        self.assertIn("plain body", parts[0].get_content())
+        self.assertIn("<p>hi</p>", parts[1].get_content())
+
+    def test_send_email_passes_html_through(self):
+        server = FakeServer()
+        send_email("S", "plain", cfg=cfg(), server=server,
+                   html="<html><body>x</body></html>")
+        sent = server.sent[0]
+        self.assertTrue(sent.is_multipart())
+        self.assertEqual(sent.get_content_type(), "multipart/alternative")
+        # Ordering must hold on the send path too, not just build_message.
+        parts = list(sent.iter_parts())
+        self.assertEqual(parts[0].get_content_type(), "text/plain")
+        self.assertEqual(parts[1].get_content_type(), "text/html")
+
+
 if __name__ == "__main__":
     unittest.main()

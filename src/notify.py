@@ -53,22 +53,35 @@ class SmtpConfig:
                    email_from=email_from, email_to=email_to)
 
 
-def build_message(subject: str, body: str, cfg: SmtpConfig) -> EmailMessage:
-    """Build a plain-text email. Pure and testable."""
+def build_message(subject: str, body: str, cfg: SmtpConfig,
+                  html: str | None = None) -> EmailMessage:
+    """Build the email. Pure and testable.
+
+    `body` is the plain-text part. When `html` is given, an HTML alternative is
+    attached, producing a `multipart/alternative` message with the plain part
+    first and the HTML part second (so non-HTML clients fall back cleanly).
+    When `html` is None the message stays a single `text/plain` part.
+    """
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = cfg.email_from
     msg["To"] = cfg.email_to
     msg.set_content(body)
+    if html is not None:
+        msg.add_alternative(html, subtype="html")
     return msg
 
 
 def send_email(subject: str, body: str,
                cfg: SmtpConfig | None = None,
-               server: smtplib.SMTP | None = None) -> str:
-    """Send the brief. Returns the recipient. Pass `server` to inject a fake."""
+               server: smtplib.SMTP | None = None,
+               html: str | None = None) -> str:
+    """Send the brief. Returns the recipient. Pass `server` to inject a fake.
+
+    Pass `html` to send a multipart/alternative email; omit it for plain text.
+    """
     cfg = cfg or SmtpConfig.from_env()
-    msg = build_message(subject, body, cfg)
+    msg = build_message(subject, body, cfg, html=html)
 
     own_server = server is None
     try:

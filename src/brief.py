@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import date
+from html import escape
 
 from . import coach as C
 from . import metrics as M
@@ -17,6 +18,9 @@ from .config import ROOT
 from .strava_client import StravaError
 
 REPORTS_DIR = ROOT / "reports"
+
+# Amber→coral accent, matching the app icon.
+ACCENT = "#F0662C"
 
 
 def email_subject(report: C.CoachReport) -> str:
@@ -81,6 +85,99 @@ def render_markdown(runs: list[dict], today: date,
     return "\n".join(lines)
 
 
+def _html_table(headers: list[str], rows: list[list[str]]) -> str:
+    """A styled, email-safe HTML table with inline CSS."""
+    th = "".join(
+        f'<th style="text-align:left;padding:8px 10px;background:{ACCENT};'
+        f'color:#ffffff;font-size:13px;font-weight:600;">{escape(h)}</th>'
+        for h in headers)
+    trs = []
+    for row in rows:
+        tds = "".join(
+            f'<td style="padding:8px 10px;border-bottom:1px solid #eeeeee;'
+            f'font-size:13px;color:#222222;">{escape(str(c))}</td>' for c in row)
+        trs.append(f"<tr>{tds}</tr>")
+    return ('<table role="presentation" cellpadding="0" cellspacing="0" '
+            'style="width:100%;border-collapse:collapse;margin:8px 0 20px;">'
+            f'<thead><tr>{th}</tr></thead><tbody>{"".join(trs)}</tbody></table>')
+
+
+def _h2(text: str) -> str:
+    return (f'<h2 style="font-size:16px;margin:0 0 4px;padding-bottom:4px;'
+            f'border-bottom:2px solid {ACCENT};">{escape(text)}</h2>')
+
+
+def render_html(runs: list[dict], today: date,
+                report: C.CoachReport | None = None) -> str:
+    """Email-safe HTML brief, built directly from the CoachReport (not markdown).
+
+    All CSS is inline, layout is table-based, no external assets — safe for
+    mail clients. Light theme only.
+    """
+    r = report or C.build_report(runs, today)
+    weeks = M.weekly_volume(runs)
+    preds = M.marathon_predictions(M.best_efforts(runs))
+
+    p: list[str] = []
+    p.append('<!doctype html><html lang="en"><body '
+             'style="margin:0;padding:0;background:#f4f4f4;">')
+    p.append('<div style="max-width:600px;margin:0 auto;padding:24px;'
+             'font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;'
+             'color:#1a1a1a;background:#ffffff;">')
+
+    p.append('<h1 style="margin:0 0 2px;font-size:20px;">Sub-3 Marathon Brief</h1>')
+    p.append(f'<div style="color:#888888;font-size:13px;margin-bottom:16px;">'
+             f'{escape(f"{today:%b %d, %Y}")}</div>')
+
+    p.append(f'<div style="background:#fff3e6;border-left:4px solid {ACCENT};'
+             f'padding:12px 16px;border-radius:4px;font-weight:600;'
+             f'margin-bottom:18px;">{escape(r.summary)}</div>')
+
+    meta = [
+        f'<b>Goal:</b> sub-3:00 at {escape(C.RACE_NAME)} '
+        f'({escape(f"{C.RACE_DATE:%b %d}")}) — '
+        f'{escape(M.fmt_pace(M.SUB3_PACE_PER_MILE))} for 26.2',
+        f'<b>Phase:</b> {escape(r.phase)} ({r.weeks_to_race} weeks out)',
+    ]
+    if r.projection_seconds is not None:
+        status = "inside sub-3" if r.on_track \
+            else f"{M.fmt_duration(r.gap_seconds)} over"
+        meta.append(f'<b>Projected finish:</b> '
+                    f'{escape(M.fmt_duration(r.projection_seconds))} '
+                    f'({escape(status)})')
+    meta.append(f'<b>Recent volume:</b> {r.avg_mpw:.0f} mi/wk (4-wk avg) · '
+                f'peak long run {r.peak_long_run:.0f} mi')
+    p.append('<div style="font-size:14px;color:#444444;line-height:1.7;'
+             'margin-bottom:20px;">' + "".join(f"<div>{m}</div>" for m in meta)
+             + '</div>')
+
+    p.append(_h2("Priorities"))
+    p.append('<ol style="font-size:14px;line-height:1.6;color:#222222;'
+             'padding-left:20px;margin:8px 0 20px;">'
+             + "".join(f'<li style="margin-bottom:6px;">{escape(rec)}</li>'
+                       for rec in r.recommendations)
+             + '</ol>')
+
+    p.append(_h2("Race predictions (Riegel)"))
+    if preds:
+        rows = [[e.distance_name, M.fmt_pace(e.pace_per_mile),
+                 f"{e.source_date:%b %d}" if e.source_date else "?",
+                 M.fmt_duration(pr.marathon_seconds)]
+                for pr in preds for e in [pr.from_effort]]
+        p.append(_html_table(["Effort", "Pace", "When", "→ Marathon"], rows))
+    else:
+        p.append('<p style="font-size:14px;color:#666666;">'
+                 'No qualifying best-effort data yet.</p>')
+
+    p.append(_h2("Weekly volume"))
+    vol_rows = [[f"{w.week_start:%b %d}", f"{w.miles:.1f}", str(w.runs),
+                 f"{w.long_run_miles:.1f}"] for w in weeks[-8:]]
+    p.append(_html_table(["Week", "Miles", "Runs", "Long"], vol_rows))
+
+    p.append('</div></body></html>')
+    return "".join(p)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Generate the coaching brief.")
     parser.add_argument("--days", type=int, default=120)
@@ -119,8 +216,9 @@ def main() -> int:
     if args.email:
         # Import here so the SMTP path is only required when emailing.
         from .notify import send_email
+        html = render_html(runs, today, report)
         try:
-            to = send_email(email_subject(report), md)
+            to = send_email(email_subject(report), md, html=html)
             print(f"Emailed brief to {to}")
         except Exception as exc:  # noqa: BLE001 — surface any delivery failure
             print(f"Email failed: {exc}")

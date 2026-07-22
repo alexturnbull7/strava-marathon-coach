@@ -43,6 +43,10 @@ Built slice by slice with an agentic build → QA → verify loop.
 
 After the one-time authorization, tokens refresh automatically — no re-auth.
 
+The emailed brief is a `multipart/alternative` message: a formatted **HTML**
+version (real tables, branded styling) with the plain-text markdown as a
+fallback for clients that don't render HTML. No extra configuration needed.
+
 ## Daily email at noon (launchd)
 
 1. **Add email creds to `.env`** (see `.env.example`). For Gmail, create an
