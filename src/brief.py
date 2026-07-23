@@ -30,6 +30,21 @@ def _hrmax_override() -> int | None:
     return int(v) if v.isdecimal() and int(v) > 0 else None
 
 
+RAG_PILL_COLORS = {"green": ("#EAF3DE", "#27500A"),
+                   "amber": ("#FAEEDA", "#633806"),
+                   "red": ("#FCEBEB", "#791F1F")}
+
+
+def _rag_pill_html(report: "C.CoachReport") -> str:
+    if report.rag not in RAG_PILL_COLORS:   # e.g. post-race "none" — no pill
+        return ""
+    bg, fg = RAG_PILL_COLORS[report.rag]
+    return (f'<div style="display:inline-block;background:{bg};color:{fg};'
+            f'font-weight:600;font-size:13px;padding:4px 12px;'
+            f'border-radius:999px;margin-bottom:14px;">'
+            f'{escape(report.rag_label)}</div>')
+
+
 def _predictions_note(rt: "M.RaceTimes") -> str:
     """Provenance line for the predicted-times table (plain text)."""
     if rt.has_hr_based and rt.threshold:
@@ -66,6 +81,9 @@ def render_markdown(runs: list[dict], today: date,
     lines: list[str] = []
     lines.append(f"# Sub-3 Marathon Brief — {today:%b %d, %Y}")
     lines.append("")
+    if r.rag in ("green", "amber", "red"):
+        lines.append(f"**Status: {r.rag.upper()} — {r.rag_label}**")
+        lines.append("")
     lines.append(f"**{r.summary}**")
     lines.append("")
     lines.append(f"- **Goal:** sub-3:00 at {C.RACE_NAME} "
@@ -281,6 +299,9 @@ def render_html(runs: list[dict], today: date,
     p.append(f'<div style="color:#888888;font-size:13px;margin-bottom:16px;">'
              f'{escape(f"{today:%b %d, %Y}")}</div>')
 
+    pill = _rag_pill_html(r)
+    if pill:
+        p.append(pill)
     p.append(f'<div style="background:#fff3e6;border-left:4px solid {ACCENT};'
              f'padding:12px 16px;border-radius:4px;font-weight:600;'
              f'margin-bottom:18px;">{escape(r.summary)}</div>')

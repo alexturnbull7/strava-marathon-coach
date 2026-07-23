@@ -47,6 +47,14 @@ The emailed brief is a `multipart/alternative` message: a formatted **HTML**
 version (real tables, branded styling) with the plain-text markdown as a
 fallback for clients that don't render HTML. No extra configuration needed.
 
+### Status badge
+
+The brief leads with a red/amber/green badge summarising how close the current
+projection is to sub-3. It's derived from the projection gap with a
+**weeks-adjusted buffer** — more slack far from race day, tightening to ~0 in
+race week (green ≤ ~2 min + slack, amber ≤ ~8 min + slack, else red; no
+projection or past race → no live verdict).
+
 ### Predicted race times
 
 The brief shows a "Predicted race times" table — your projected 5K, 10K, half,

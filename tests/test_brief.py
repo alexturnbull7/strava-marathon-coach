@@ -83,6 +83,14 @@ class TestRenderHtml(unittest.TestCase):
         self.assertIn("| Week | Miles | Runs | Long |", md)  # table retained
         self.assertNotIn(">Runs<", self.html)   # old HTML volume table is gone
 
+    def test_rag_badge_present(self):
+        # HTML pill (coloured, with the label) and a markdown status line.
+        self.assertIn(self.report.rag_label, self.html)
+        self.assertIn("border-radius:999px", self.html)   # the pill
+        md = B.render_markdown(self.runs, self.today, self.report)
+        self.assertIn(f"Status: {self.report.rag.upper()}", md)
+        self.assertIn(self.report.rag_label, md)
+
     def test_weekly_volume_empty_state(self):
         html = B.render_html([], date(2026, 7, 21))
         self.assertIn("No runs logged yet", html)

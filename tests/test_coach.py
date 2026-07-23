@@ -127,5 +127,45 @@ class TestQAFixes(unittest.TestCase):
         self.assertNotIn("final 2 weeks", recs)
 
 
+class TestRAG(unittest.TestCase):
+    def test_no_projection_is_red(self):
+        self.assertEqual(C._rag(None, 10), ("red", "Off target"))
+
+    def test_baseline_thresholds_race_week(self):
+        # weeks_to_race 0 -> no slack: green <=120, amber <=480, red beyond.
+        self.assertEqual(C._rag(120, 0)[0], "green")
+        self.assertEqual(C._rag(121, 0)[0], "amber")
+        self.assertEqual(C._rag(480, 0)[0], "amber")
+        self.assertEqual(C._rag(481, 0)[0], "red")
+
+    def test_weeks_out_adds_slack(self):
+        # 700s gap is red in race week but amber 16 weeks out (slack 240s).
+        self.assertEqual(C._rag(700, 0)[0], "red")
+        self.assertEqual(C._rag(700, 16)[0], "amber")
+
+    def test_labels(self):
+        self.assertEqual(C._rag(60, 2)[1], "On track")
+        self.assertEqual(C._rag(300, 0)[1], "Closing the gap")   # amber
+        self.assertEqual(C._rag(600, 0)[1], "Off target")
+
+    def test_slack_clamped_beyond_16_weeks(self):
+        self.assertEqual(C._rag(700, 40), C._rag(700, 16))       # clamp at 16
+
+    def test_negative_gap_is_green(self):
+        self.assertEqual(C._rag(-90, 0)[0], "green")             # ahead of goal
+
+    def test_past_race_has_no_live_verdict(self):
+        r = C.build_report([run("2026-10-20", 8, [("5K", 1204)])],
+                           date(2026, 11, 15))
+        self.assertEqual(r.rag, "none")
+        self.assertEqual(r.rag_label, "Race complete")
+
+    def test_build_report_sets_rag(self):
+        runs = [run("2026-07-13", 16, [("5K", 1204)])]
+        r = C.build_report(runs, date(2026, 7, 21))
+        self.assertIn(r.rag, ("green", "amber", "red"))
+        self.assertEqual((r.rag, r.rag_label), C._rag(r.gap_seconds, r.weeks_to_race))
+
+
 if __name__ == "__main__":
     unittest.main()

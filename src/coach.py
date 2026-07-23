@@ -42,6 +42,8 @@ class CoachReport:
     fastest_5k_pace: float | None        # sec/mi, a speed signal
     recommendations: list[str] = field(default_factory=list)
     summary: str = ""
+    rag: str = "red"                     # "green" | "amber" | "red"
+    rag_label: str = "Off target"
 
 
 def _phase(weeks_to_race: int) -> str:
@@ -56,6 +58,30 @@ def _phase(weeks_to_race: int) -> str:
 
 def _monday(d: date) -> date:
     return date.fromordinal(d.toordinal() - d.weekday())
+
+
+# RAG thresholds on the projection gap (seconds), before the weeks-out buffer.
+RAG_GREEN_BASE = 120     # within ~2 min of sub-3 (or under it)
+RAG_AMBER_BASE = 480     # within ~8 min
+RAG_SLACK_PER_WEEK = 15  # extra allowance per week to race
+RAG_SLACK_MAX_WEEKS = 16
+RAG_LABELS = {"green": "On track", "amber": "Closing the gap",
+              "red": "Off target"}
+
+
+def _rag(gap_seconds: float | None, weeks_to_race: int) -> tuple[str, str]:
+    """Red/amber/green from the projection gap, with more slack far from race
+    day (the buffer shrinks to ~0 in race week). No projection -> red."""
+    if gap_seconds is None:
+        return "red", RAG_LABELS["red"]
+    slack = min(max(weeks_to_race, 0), RAG_SLACK_MAX_WEEKS) * RAG_SLACK_PER_WEEK
+    if gap_seconds <= RAG_GREEN_BASE + slack:
+        status = "green"
+    elif gap_seconds <= RAG_AMBER_BASE + slack:
+        status = "amber"
+    else:
+        status = "red"
+    return status, RAG_LABELS[status]
 
 
 def build_report(runs: list[dict], today: date) -> CoachReport:
@@ -138,10 +164,14 @@ def build_report(runs: list[dict], today: date) -> CoachReport:
                    f"{M.fmt_duration(gap)} over sub-3. Speed's there; "
                    f"endurance is the gap.")
 
+    rag, rag_label = _rag(gap, weeks_to)
+    if is_past:
+        rag, rag_label = "none", "Race complete"   # no live verdict post-race
+
     return CoachReport(
         today=today, weeks_to_race=weeks_to, phase=phase,
         projection_seconds=proj, gap_seconds=gap, on_track=on_track,
         avg_mpw=avg_mpw, peak_long_run=peak_long,
         has_recent_calibration=has_calib, fastest_5k_pace=fastest_5k,
-        recommendations=recs, summary=summary,
+        recommendations=recs, summary=summary, rag=rag, rag_label=rag_label,
     )
