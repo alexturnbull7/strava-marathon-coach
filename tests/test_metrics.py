@@ -264,5 +264,97 @@ class TestPredictRaceTimes(unittest.TestCase):
         self.assertLessEqual(five_k.seconds, 1200)
 
 
+class TestHRModel(unittest.TestCase):
+    def _hr_run(self, d, laps, efforts=None, maxhr=186, total=None):
+        r = {"start_date_local": f"{d}T07:00:00Z", "max_heartrate": maxhr,
+             "distance": total if total is not None else sum(l[0] for l in laps),
+             "laps": [{"distance": dd, "moving_time": tt, "average_heartrate": hr}
+                      for dd, tt, hr in laps]}
+        if efforts:
+            r["best_efforts"] = [{"name": n, "elapsed_time": e, "moving_time": e}
+                                 for n, e in efforts]
+        return r
+
+    def test_hrmax_observed_and_override(self):
+        runs = [{"max_heartrate": 180}, {"max_heartrate": 186}]
+        self.assertEqual(M.estimate_hrmax(runs), 186)
+        self.assertEqual(M.estimate_hrmax(runs, override=190), 190)
+        self.assertIsNone(M.estimate_hrmax([{"distance": 1000}]))
+
+    def test_threshold_from_fresh_hr_laps(self):
+        run = self._hr_run("2026-07-14", [(1000, 240, 165)] * 4)  # 4:00/km @165
+        thr = M.estimate_threshold_pace([run], M.estimate_hrmax([run]))
+        self.assertIsNotNone(thr)
+        self.assertAlmostEqual(thr.pace_per_km_s, 240, delta=1)
+
+    def test_long_run_laps_excluded(self):
+        run = self._hr_run("2026-07-14", [(1000, 240, 165)] * 4, total=25000)
+        self.assertIsNone(M.estimate_threshold_pace([run], 186))   # fatigue
+
+    def test_deep_laps_excluded(self):
+        # 9km of easy running, then threshold reps — the reps are on tired legs.
+        run = self._hr_run("2026-07-14",
+                           [(9000, 2700, 140)] + [(1000, 240, 165)] * 4)
+        self.assertIsNone(M.estimate_threshold_pace([run], 186))
+
+    def test_no_hr_returns_none(self):
+        self.assertIsNone(M.estimate_threshold_pace(
+            [{"start_date_local": "2026-07-14T07:00:00Z", "distance": 5000}], None))
+
+    def test_threshold_race_prediction_5k(self):
+        thr = M.ThresholdEstimate(pace_per_km_s=240, n_laps=5)  # 4:00/km threshold
+        secs = M.threshold_race_prediction(thr, 5000.0)
+        self.assertTrue(18 * 60 <= secs <= 20 * 60, secs)   # ~19:00
+
+    def test_predict_uses_hr_for_short_marathon_effort_based(self):
+        run = self._hr_run("2026-07-14", [(1000, 240, 165)] * 5,
+                           efforts=[("5K", 1300), ("10K", 2700)])
+        rt = M.predict_race_times([run], date(2026, 7, 21))
+        by = {p.distance_name: p for p in rt.predictions}
+        self.assertTrue(by["5K"].hr_based and by["10K"].hr_based
+                        and by["Half-Marathon"].hr_based)
+        self.assertFalse(by["Marathon"].hr_based)      # marathon stays effort-based
+        self.assertTrue(rt.has_hr_based)
+        # HR-based 5K (~19:00) beats the conservative effort-based 5K (21:40).
+        self.assertLess(by["5K"].seconds, 1300)
+
+    def test_hrmax_drops_spike_and_garbage(self):
+        spike = [{"max_heartrate": h} for h in (184, 185, 186, 210)]
+        self.assertEqual(M.estimate_hrmax(spike), 186)          # 210 = spike
+        self.assertEqual(M.estimate_hrmax(
+            [{"max_heartrate": 300}, {"max_heartrate": 180}]), 180)  # 300 garbage
+        self.assertEqual(M.estimate_hrmax(
+            [{"max_heartrate": 186}, {"max_heartrate": 184}]), 186)  # legit kept
+
+    def test_none_hr_lap_excluded(self):
+        laps = [{"distance": 1000, "moving_time": 240, "average_heartrate": None}
+                for _ in range(4)]
+        run = {"start_date_local": "2026-07-14T07:00:00Z", "max_heartrate": 186,
+               "distance": 4000, "laps": laps}
+        self.assertIsNone(M.estimate_threshold_pace([run], 186))
+
+    def test_fresh_boundary_at_8km_included(self):
+        # 6km easy (out of band), then 3 reps whose starts are 6000/7000/8000m.
+        # The 8000m rep is included (strict >), so all 3 qualify; a flip to >=
+        # would drop it to 2 and return None — pinning the boundary.
+        run = self._hr_run("2026-07-14", [(6000, 1800, 140)] + [(1000, 240, 165)] * 3)
+        self.assertIsNotNone(M.estimate_threshold_pace([run], 186))
+
+    def test_threshold_without_efforts_predicts_short_only(self):
+        run = self._hr_run("2026-07-14", [(1000, 240, 165)] * 5)  # HR laps, no efforts
+        rt = M.predict_race_times([run], date(2026, 7, 21))
+        names = [p.distance_name for p in rt.predictions]
+        self.assertIn("5K", names)
+        self.assertNotIn("Marathon", names)   # no effort source for marathon
+        self.assertTrue(rt.has_hr_based)
+
+    def test_unreliable_threshold_falls_back_to_effort(self):
+        # Pathologically slow "threshold" (7:00/km) + a fast 5K effort: the HR
+        # predictions would exceed the effort marathon, so reject the threshold.
+        run = self._hr_run("2026-07-14", [(1000, 420, 165)] * 5, efforts=[("5K", 900)])
+        rt = M.predict_race_times([run], date(2026, 7, 21))
+        self.assertFalse(rt.has_hr_based)
+
+
 if __name__ == "__main__":
     unittest.main()

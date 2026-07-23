@@ -50,14 +50,24 @@ fallback for clients that don't render HTML. No extra configuration needed.
 ### Predicted race times
 
 The brief shows a "Predicted race times" table — your projected 5K, 10K, half,
-and marathon (the goal) from current fitness. Each is the median of Riegel
-projections from your recent best-efforts (using only efforts at or below the
-target distance, floored at any actual result at that distance), with a note on
-how fresh the data is.
+and marathon (the goal) from current fitness.
+
+- **5K / 10K / half** are **HR-aware**: they come from your *threshold pace*,
+  estimated from heart-rate-labelled tempo efforts (laps in ~86–93% of your max
+  HR, run on fresh legs — fatigued/long-run laps are discounted). Threshold pace
+  is treated as a ~1-hour race effort and extrapolated to each distance. This
+  captures fitness that sub-maximal continuous segments miss (e.g. a real 5K far
+  faster than any easy-run 5K split).
+- **Marathon** stays effort-based (median Riegel from your longer efforts), so
+  it doesn't over-predict from pure speed at your current volume.
+- When there's no usable HR data, all distances fall back to the effort-based
+  method.
+
+`HRMAX` in `.env` optionally overrides the auto-detected max HR.
 
 > Strava's own Performance Predictions are a mobile-only feature and are **not**
-> exposed in the public API v3, so this is a transparent Riegel-based
-> equivalent rather than Strava's ML numbers.
+> exposed in the public API v3, so this is a transparent, HR-informed equivalent
+> rather than Strava's ML numbers.
 
 ### Trend section
 

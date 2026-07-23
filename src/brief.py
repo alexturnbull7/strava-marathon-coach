@@ -8,6 +8,7 @@ instead of writing. This is the artifact the scheduled loop delivers.
 from __future__ import annotations
 
 import argparse
+import os
 from datetime import date
 from html import escape
 
@@ -24,6 +25,28 @@ REPORTS_DIR = ROOT / "reports"
 ACCENT = "#F0662C"
 
 
+def _hrmax_override() -> int | None:
+    v = os.environ.get("HRMAX", "").strip()
+    return int(v) if v.isdecimal() and int(v) > 0 else None
+
+
+def _predictions_note(rt: "M.RaceTimes") -> str:
+    """Provenance line for the predicted-times table (plain text)."""
+    if rt.has_hr_based and rt.threshold:
+        tp = rt.threshold.pace_per_km_s
+        pace = f"{int(tp // 60)}:{int(tp % 60):02d}/km"
+        has_marathon = any(p.distance_name == "Marathon" for p in rt.predictions)
+        if has_marathon:
+            scope = "recent" if rt.used_recent_only else "all-time"
+            return (f"5K–half from your HR-threshold pace (~{pace}); "
+                    f"marathon from {scope} efforts.")
+        return f"5K–half from your HR-threshold pace (~{pace})."
+    if rt.as_of:
+        scope = "recent" if rt.used_recent_only else "all-time (stale)"
+        return f"Based on {scope} efforts through {rt.as_of:%b %d}."
+    return ""
+
+
 def email_subject(report: C.CoachReport) -> str:
     if report.projection_seconds is None:
         return f"Sub-3 Brief — {report.today:%b %d}: log a hard effort"
@@ -37,7 +60,8 @@ def render_markdown(runs: list[dict], today: date,
                     report: C.CoachReport | None = None) -> str:
     r = report or C.build_report(runs, today)
     weeks = M.weekly_volume(runs)
-    race_times = M.predict_race_times(runs, today)
+    race_times = M.predict_race_times(runs, today,
+                                      hrmax_override=_hrmax_override())
 
     lines: list[str] = []
     lines.append(f"# Sub-3 Marathon Brief — {today:%b %d, %Y}")
@@ -73,11 +97,10 @@ def render_markdown(runs: list[dict], today: date,
                 else rp.distance_name
             lines.append(f"| {name} | {M.fmt_duration(rp.seconds)} | "
                          f"{M.fmt_pace(rp.pace_per_mile)} |")
-        if race_times.as_of:
-            scope = "recent" if race_times.used_recent_only else "all-time (stale)"
+        note = _predictions_note(race_times)
+        if note:
             lines.append("")
-            lines.append(f"_Based on {scope} efforts through "
-                         f"{race_times.as_of:%b %d}._")
+            lines.append(f"_{note}_")
     else:
         lines.append("_No qualifying best-effort data yet — log a hard effort._")
     lines.append("")
@@ -232,7 +255,8 @@ def render_html(runs: list[dict], today: date,
     """
     r = report or C.build_report(runs, today)
     weeks = M.weekly_volume(runs)
-    race_times = M.predict_race_times(runs, today)
+    race_times = M.predict_race_times(runs, today,
+                                      hrmax_override=_hrmax_override())
 
     p: list[str] = []
     p.append('<!doctype html><html lang="en"><body '
@@ -283,11 +307,10 @@ def render_html(runs: list[dict], today: date,
                  M.fmt_duration(rp.seconds), M.fmt_pace(rp.pace_per_mile)]
                 for rp in race_times.predictions]
         p.append(_html_table(["Distance", "Time", "Pace"], rows))
-        if race_times.as_of:
-            scope = "recent" if race_times.used_recent_only else "all-time (stale)"
+        note = _predictions_note(race_times)
+        if note:
             p.append('<p style="font-size:12px;color:#888888;margin:0 0 20px;">'
-                     f'Based on {scope} efforts through '
-                     f'{escape(f"{race_times.as_of:%b %d}")}.</p>')
+                     f'{escape(note)}</p>')
     else:
         p.append('<p style="font-size:14px;color:#666666;">'
                  'No qualifying best-effort data yet — log a hard effort.</p>')
