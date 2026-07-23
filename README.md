@@ -53,7 +53,9 @@ The brief leads with a red/amber/green badge summarising how close the current
 projection is to sub-3. It's derived from the projection gap with a
 **weeks-adjusted buffer** — more slack far from race day, tightening to ~0 in
 race week (green ≤ ~2 min + slack, amber ≤ ~8 min + slack, else red; no
-projection or past race → no live verdict).
+projection or past race → no live verdict). The badge also carries a short
+trajectory clause (e.g. "still closing — 4:23 faster over 8 wks" / "flat last
+3 wks" / "holding") so a red/amber isn't deflating when you're still improving.
 
 ### Predicted race times
 

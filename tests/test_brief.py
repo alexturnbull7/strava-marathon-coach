@@ -91,6 +91,51 @@ class TestRenderHtml(unittest.TestCase):
         self.assertIn(f"Status: {self.report.rag.upper()}", md)
         self.assertIn(self.report.rag_label, md)
 
+    def test_trajectory_blurb_when_improving(self):
+        today = date(2026, 8, 20)
+        weeks = ["2026-07-06", "2026-07-13", "2026-07-20", "2026-07-27", "2026-08-03"]
+        runs = [run(w, 30) for w in weeks]
+        runs[0]["best_efforts"] = [{"name": "5K", "elapsed_time": 1300,
+                                    "moving_time": 1300}]   # slower early
+        runs[-1]["best_efforts"] = [{"name": "5K", "elapsed_time": 1150,
+                                     "moving_time": 1150}]   # faster late
+        html = B.render_html(runs, today)
+        md = B.render_markdown(runs, today)
+        self.assertIn("still closing", html)
+        self.assertIn("still closing", md)
+        self.assertIn("faster over", md)
+
+    def test_no_trajectory_blurb_without_history(self):
+        # setUp fixture has <2 retrospective projections -> no clause.
+        md = B.render_markdown(self.runs, self.today, self.report)
+        for out in (self.html, md):
+            self.assertNotIn("still closing", out)
+            self.assertNotIn("flat last 3 wks", out)
+
+    def test_trajectory_flat_when_stagnating(self):
+        today = date(2026, 8, 20)
+        weeks = ["2026-07-06", "2026-07-13", "2026-07-20", "2026-07-27", "2026-08-03"]
+        runs = [run(w, 30) for w in weeks]
+        runs[0]["best_efforts"] = [{"name": "5K", "elapsed_time": 1200,
+                                    "moving_time": 1200}]   # one effort -> flat
+        self.assertIn("flat last 3 wks", B.render_html(runs, today))
+        self.assertIn("flat last 3 wks", B.render_markdown(runs, today))
+
+    def test_no_clause_when_past_race(self):
+        # Past race -> rag "none" -> no pill/status line, so no clause even with
+        # a real improving trend.
+        today = date(2026, 11, 15)   # after Nov 1 race
+        weeks = ["2026-10-05", "2026-10-12", "2026-10-19", "2026-10-26", "2026-11-02"]
+        runs = [run(w, 30) for w in weeks]
+        runs[0]["best_efforts"] = [{"name": "5K", "elapsed_time": 1300,
+                                    "moving_time": 1300}]
+        runs[-1]["best_efforts"] = [{"name": "5K", "elapsed_time": 1150,
+                                     "moving_time": 1150}]
+        html, md = B.render_html(runs, today), B.render_markdown(runs, today)
+        self.assertNotIn("still closing", html)
+        self.assertNotIn("still closing", md)
+        self.assertNotIn("Status:", md)   # no status line post-race
+
     def test_weekly_volume_empty_state(self):
         html = B.render_html([], date(2026, 7, 21))
         self.assertIn("No runs logged yet", html)

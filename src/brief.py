@@ -35,6 +35,21 @@ RAG_PILL_COLORS = {"green": ("#EAF3DE", "#27500A"),
                    "red": ("#FCEBEB", "#791F1F")}
 
 
+def _trajectory_clause(tr: "T.TrendReport | None") -> str:
+    """Short direction phrase for the status badge, from the trend."""
+    if tr is None:
+        return ""
+    proj_pts = [p for p in tr.points if p.projection_seconds is not None]
+    if len(proj_pts) < 2:
+        return ""
+    if tr.improving and tr.projection_delta_seconds is not None:
+        return (f"still closing — {M.fmt_duration(abs(tr.projection_delta_seconds))}"
+                f" faster over {len(proj_pts)} wks")
+    if tr.stagnating:
+        return "flat last 3 wks"
+    return "holding"
+
+
 def _rag_pill_html(report: "C.CoachReport") -> str:
     if report.rag not in RAG_PILL_COLORS:   # e.g. post-race "none" — no pill
         return ""
@@ -77,12 +92,15 @@ def render_markdown(runs: list[dict], today: date,
     weeks = M.weekly_volume(runs)
     race_times = M.predict_race_times(runs, today,
                                       hrmax_override=_hrmax_override())
+    trend = T.build_trend(runs, today)
 
     lines: list[str] = []
     lines.append(f"# Sub-3 Marathon Brief — {today:%b %d, %Y}")
     lines.append("")
     if r.rag in ("green", "amber", "red"):
-        lines.append(f"**Status: {r.rag.upper()} — {r.rag_label}**")
+        clause = _trajectory_clause(trend)
+        suffix = f" · {clause}" if clause else ""
+        lines.append(f"**Status: {r.rag.upper()} — {r.rag_label}{suffix}**")
         lines.append("")
     lines.append(f"**{r.summary}**")
     lines.append("")
@@ -98,7 +116,7 @@ def render_markdown(runs: list[dict], today: date,
                  f"peak long run {r.peak_long_run:.0f} mi")
     lines.append("")
 
-    lines.extend(_trend_markdown(T.build_trend(runs, today)))
+    lines.extend(_trend_markdown(trend))
     lines.append("")
 
     lines.append("## Priorities")
@@ -287,6 +305,7 @@ def render_html(runs: list[dict], today: date,
     weeks = M.weekly_volume(runs)
     race_times = M.predict_race_times(runs, today,
                                       hrmax_override=_hrmax_override())
+    trend = T.build_trend(runs, today)
 
     p: list[str] = []
     p.append('<!doctype html><html lang="en"><body '
@@ -301,7 +320,10 @@ def render_html(runs: list[dict], today: date,
 
     pill = _rag_pill_html(r)
     if pill:
-        p.append(pill)
+        clause = _trajectory_clause(trend)
+        extra = (f'<span style="font-size:12px;color:#888888;margin-left:8px;">'
+                 f'{escape(clause)}</span>' if clause else "")
+        p.append(pill + extra)
     p.append(f'<div style="background:#fff3e6;border-left:4px solid {ACCENT};'
              f'padding:12px 16px;border-radius:4px;font-weight:600;'
              f'margin-bottom:18px;">{escape(r.summary)}</div>')
@@ -324,7 +346,7 @@ def render_html(runs: list[dict], today: date,
              'margin-bottom:20px;">' + "".join(f"<div>{m}</div>" for m in meta)
              + '</div>')
 
-    p.append(_trend_html(T.build_trend(runs, today)))
+    p.append(_trend_html(trend))
 
     p.append(_h2("Priorities"))
     p.append('<ol style="font-size:14px;line-height:1.6;color:#222222;'
