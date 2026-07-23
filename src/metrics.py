@@ -295,6 +295,95 @@ def summarize_prediction(preds: list[Prediction],
     )
 
 
+# --- HR-aware threshold model -------------------------------------------
+# A lap counts toward threshold-pace estimation if its average HR sits in this
+# band (fraction of HRmax) and it's long enough — and it isn't run on tired legs.
+THRESHOLD_HR_LO_FRAC = 0.86
+THRESHOLD_HR_HI_FRAC = 0.93
+MIN_THRESHOLD_LAP_M = 1000.0
+FRESH_LEG_M = 8000.0          # laps beyond this far into a run are "fatigued"
+LONG_RUN_M = 20000.0          # whole runs longer than this are excluded
+MIN_THRESHOLD_LAPS = 3        # need at least this many to trust the estimate
+# Lactate threshold ~ the pace you could hold for ~1 hour of racing.
+THRESHOLD_RACE_SECONDS = 3600.0
+
+
+HR_PLAUSIBLE_MIN = 100
+HR_PLAUSIBLE_MAX = 226
+HR_SPIKE_MARGIN = 12          # a top reading this far above the next = sensor spike
+
+
+def estimate_hrmax(runs: list[dict], override: int | None = None) -> int | None:
+    """Max HR: an explicit override, else the highest recorded across runs, made
+    robust two ways: drop physiologically implausible readings, and discard a
+    single extreme top outlier (a lone reading >HR_SPIKE_MARGIN above the next),
+    which is almost always a sensor spike rather than a real max — so it can't
+    silently inflate the band and disable the HR-threshold model.
+    """
+    if override:
+        return int(override)
+    seen = sorted((int(r["max_heartrate"]) for r in runs
+                   if r.get("max_heartrate")
+                   and HR_PLAUSIBLE_MIN <= r["max_heartrate"] <= HR_PLAUSIBLE_MAX),
+                  reverse=True)
+    if not seen:
+        return None
+    if len(seen) >= 2 and seen[0] > seen[1] + HR_SPIKE_MARGIN:
+        return seen[1]
+    return seen[0]
+
+
+@dataclass
+class ThresholdEstimate:
+    pace_per_km_s: float     # seconds per km at threshold
+    n_laps: int              # qualifying laps behind the estimate
+
+
+def estimate_threshold_pace(runs: list[dict],
+                            hrmax: int | None) -> ThresholdEstimate | None:
+    """Threshold pace from HR-labelled tempo laps.
+
+    Counts laps whose avg HR sits in the threshold band, that are long enough,
+    and that were run on fresh legs (early in a non-long run) — so HR-drift and
+    marathon-pace long-run laps don't drag the estimate slow. Median of the
+    qualifying lap paces; None when there isn't enough signal.
+    """
+    if not hrmax:
+        return None
+    lo, hi = THRESHOLD_HR_LO_FRAC * hrmax, THRESHOLD_HR_HI_FRAC * hrmax
+    paces: list[float] = []
+    for r in runs:
+        total = r.get("distance", 0) or 0
+        cum = 0.0
+        for lap in r.get("laps") or []:
+            dist = lap.get("distance", 0) or 0
+            secs = lap.get("moving_time", 0) or 0
+            hr = lap.get("average_heartrate")
+            before, cum = cum, cum + dist
+            if not (hr and dist >= MIN_THRESHOLD_LAP_M and secs > 0):
+                continue
+            if not (lo <= hr <= hi):
+                continue
+            if before > FRESH_LEG_M or total > LONG_RUN_M:   # fatigue discount
+                continue
+            paces.append(secs / (dist / 1000.0))
+    if len(paces) < MIN_THRESHOLD_LAPS:
+        return None
+    return ThresholdEstimate(pace_per_km_s=statistics.median(paces),
+                             n_laps=len(paces))
+
+
+def threshold_race_prediction(threshold: ThresholdEstimate,
+                              distance_m: float) -> float:
+    """Predict a race time at `distance_m` from threshold pace.
+
+    Treats threshold pace as a ~1-hour race effort (its physiological
+    definition) and Riegel-extrapolates from that virtual race.
+    """
+    virtual_m = THRESHOLD_RACE_SECONDS / (threshold.pace_per_km_s / 1000.0)
+    return riegel(THRESHOLD_RACE_SECONDS, virtual_m, distance_m)
+
+
 # Standard race distances we predict times for, shortest first (meters).
 RACE_DISTANCES = [
     ("5K", 5000.0),
@@ -309,6 +398,7 @@ class RacePrediction:
     distance_name: str
     distance_m: float
     seconds: float
+    hr_based: bool = False   # from the HR-threshold model vs. effort-based Riegel
 
     @property
     def pace_per_mile(self) -> float:
@@ -320,49 +410,82 @@ class RaceTimes:
     predictions: list[RacePrediction]   # one per RACE_DISTANCES, shortest first
     as_of: date | None                  # latest effort date used (provenance)
     used_recent_only: bool
+    threshold: ThresholdEstimate | None = None
 
     def __bool__(self) -> bool:
         return bool(self.predictions)
 
+    @property
+    def has_hr_based(self) -> bool:
+        return any(p.hr_based for p in self.predictions)
+
 
 def predict_race_times(runs: list[dict], today: date | None = None,
-                       recent_days: int = 56) -> RaceTimes:
+                       recent_days: int = 56,
+                       hrmax_override: int | None = None) -> RaceTimes:
     """Predicted time + pace for each standard race distance from current fitness.
 
-    For each distance, the prediction is the MEDIAN of Riegel projections from
-    efforts at or below that distance (Riegel is only valid extrapolating
-    longer-from-shorter), robust to a single stale or sub-maximal effort, and
-    floored at any actual effort at that distance so it never reads slower than
-    a demonstrated result. Prefers efforts from the last `recent_days`, falling
-    back to all efforts (flagged) when none are recent. Empty when no efforts.
+    5K/10K/half use the HR-threshold model when a threshold pace can be
+    estimated (see `estimate_threshold_pace`) — this captures fitness that
+    sub-maximal continuous segments miss. The marathon (and any distance when no
+    threshold is available) uses the effort-based Riegel method: the median of
+    projections from efforts at or below the target, floored at any actual
+    same-distance effort. Prefers efforts from the last `recent_days`.
 
     (Strava's own Performance Predictions are mobile-only and not exposed in the
-    public API, so this is our transparent Riegel-based equivalent.)
+    public API, so this is our transparent equivalent.)
     """
     efforts = list(best_efforts(runs).values())
-    if not efforts:
-        return RaceTimes(predictions=[], as_of=None, used_recent_only=False)
+    hrmax = estimate_hrmax(runs, hrmax_override)
+    threshold = estimate_threshold_pace(runs, hrmax)
+    if not efforts and threshold is None:
+        return RaceTimes([], None, False, None)
 
     used_recent = False
     src = efforts
-    if today is not None:
+    if today is not None and efforts:
         cutoff = today - timedelta(days=recent_days)
         recent = [e for e in efforts if e.source_date and e.source_date >= cutoff]
         if recent:
             src, used_recent = recent, True
 
+    # Sanity guard: the HR-threshold predictions must come out faster than the
+    # effort-based marathon. If they don't, the threshold estimate is
+    # unreliable (e.g. only slow laps qualified) — fall back to effort-based
+    # for every distance rather than render a nonsensical (half > marathon) table.
+    if threshold is not None and src:
+        mara = _effort_prediction(src, MARATHON_M)
+        if mara is not None and threshold_race_prediction(threshold, 21097.5) >= mara:
+            threshold = None
+
     preds = []
     for name, dist in RACE_DISTANCES:
-        # Riegel only holds extrapolating longer-from-shorter, so predict each
-        # distance from efforts at or below it (fall back to all if none exist).
-        eligible = [e for e in src if e.distance_m <= dist] or src
-        secs = statistics.median(
-            [riegel(e.seconds, e.distance_m, dist) for e in eligible])
-        # Never predict slower than an actual recent effort at this distance.
-        same = next((e for e in src if abs(e.distance_m - dist) < 1.0), None)
-        if same is not None:
-            secs = min(secs, float(same.seconds))
-        preds.append(RacePrediction(distance_name=name, distance_m=dist,
-                                    seconds=secs))
-    as_of = max((e.source_date for e in src if e.source_date), default=None)
-    return RaceTimes(predictions=preds, as_of=as_of, used_recent_only=used_recent)
+        # HR-threshold model for the speed/threshold-limited distances.
+        if threshold is not None and name != "Marathon":
+            preds.append(RacePrediction(name, dist,
+                         threshold_race_prediction(threshold, dist),
+                         hr_based=True))
+            continue
+        # Effort-based Riegel (marathon, or any distance lacking a threshold).
+        secs = _effort_prediction(src, dist)
+        if secs is None:
+            continue
+        preds.append(RacePrediction(name, dist, secs, hr_based=False))
+
+    as_of = (max((e.source_date for e in src if e.source_date), default=None)
+             if src else None)
+    return RaceTimes(preds, as_of, used_recent, threshold)
+
+
+def _effort_prediction(src: list, distance_m: float) -> float | None:
+    """Effort-based Riegel prediction: median over efforts at/below the target,
+    floored at any actual same-distance effort. None when there are no efforts."""
+    if not src:
+        return None
+    eligible = [e for e in src if e.distance_m <= distance_m] or src
+    secs = statistics.median(
+        [riegel(e.seconds, e.distance_m, distance_m) for e in eligible])
+    same = next((e for e in src if abs(e.distance_m - distance_m) < 1.0), None)
+    if same is not None:
+        secs = min(secs, float(same.seconds))
+    return secs
