@@ -84,6 +84,12 @@ projection recomputed as of each past week, so you can see the trajectory:
 The projection trend renders as a static HTML bar sparkline (email-safe — Gmail
 strips inline SVG, so no `<svg>` is used).
 
+### Weekly volume
+
+The HTML brief shows weekly volume (last 8 weeks) as an email-safe **bar graph**
+— mileage-labelled bars built from HTML cells, same no-SVG technique as the
+sparkline. The plain-text/markdown fallback keeps the weekly-volume table.
+
 ## Daily email at noon (launchd)
 
 1. **Add email creds to `.env`** (see `.env.example`). For Gmail, create an
