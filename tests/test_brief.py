@@ -73,6 +73,30 @@ class TestRenderHtml(unittest.TestCase):
         # Sparkline must be email-safe (no inline SVG — Gmail strips it).
         self.assertNotIn("<svg", self.html)
 
+    def test_weekly_volume_bar_graph_html_table_markdown(self):
+        # HTML: a bar graph (email-safe, no SVG); markdown: still a table.
+        self.assertIn("Miles per week", self.html)          # bar-chart caption
+        self.assertIn("vertical-align:bottom", self.html)   # bar cells
+        self.assertNotIn("<svg", self.html)
+        md = B.render_markdown(self.runs, self.today, self.report)
+        self.assertIn("## Weekly volume", md)
+        self.assertIn("| Week | Miles | Runs | Long |", md)  # table retained
+        self.assertNotIn(">Runs<", self.html)   # old HTML volume table is gone
+
+    def test_weekly_volume_empty_state(self):
+        html = B.render_html([], date(2026, 7, 21))
+        self.assertIn("No runs logged yet", html)
+
+    def test_bar_chart_helper_values_and_empty(self):
+        html = B._bar_chart_html([(10.0, "Jul 06", "10"),
+                                  (20.0, "Jul 13", "20")], "cap")
+        self.assertIn("cap", html)
+        self.assertIn(">10<", html)          # top value label
+        self.assertIn(">Jul 13<", html)      # x label
+        self.assertNotIn("<svg", html)
+        # Empty input must not raise (div-by-zero guarded).
+        self.assertIn("cap", B._bar_chart_html([], "cap"))
+
     def test_sparkline_renders_with_multi_week_history(self):
         # Efforts across weeks so ≥2 retrospective projections exist.
         today = date(2026, 8, 20)

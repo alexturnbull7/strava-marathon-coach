@@ -170,29 +170,41 @@ def _trend_markdown(tr: "T.TrendReport") -> list[str]:
     return lines
 
 
+def _bar_chart_html(bars: list, caption: str) -> str:
+    """Email-safe vertical bar chart (table + divs with pixel heights).
+
+    Gmail strips inline SVG, so bars are HTML cells. `bars` is a list of
+    (value, x_label, top_label|None); bar height is proportional to value and
+    `top_label` (if given) is printed above the bar.
+    """
+    hi = max((max(0.0, v) for v, _, _ in bars), default=0.0) or 1.0
+    cells = []
+    for value, x_label, top in bars:
+        h = max(4, round(58 * max(0.0, value) / hi))
+        top_html = (f'<div style="font-size:10px;color:#666666;'
+                    f'margin-bottom:3px;">{escape(top)}</div>' if top else '')
+        cells.append(
+            f'<td style="vertical-align:bottom;text-align:center;padding:0 3px;">'
+            f'{top_html}<div style="height:{h}px;max-width:40px;margin:0 auto;'
+            f'background:{ACCENT};border-radius:2px 2px 0 0;"></div>'
+            f'<div style="font-size:10px;color:#999999;margin-top:4px;">'
+            f'{escape(x_label)}</div></td>')
+    cap = (f'<div style="font-size:12px;color:#666666;margin:6px 0 2px;">'
+           f'{escape(caption)}</div>' if caption else '')
+    return (cap + '<table role="presentation" cellpadding="0" cellspacing="0" '
+            'style="width:100%;border-collapse:collapse;">'
+            f'<tr>{"".join(cells)}</tr></table>')
+
+
 def _trend_bars_html(points: list) -> str:
-    """Email-safe bar 'sparkline' (table+divs). Gmail strips inline SVG, so
-    this is built from HTML cells with pixel heights instead."""
+    """Email-safe projection sparkline (gap to sub-3 per week)."""
     have = [p for p in points if p.gap_seconds is not None]
     if len(have) < 2:
         return ('<p style="font-size:13px;color:#666666;">'
                 'Not enough history yet for a trend.</p>')
-    mins = [max(0.0, p.gap_seconds / 60) for p in have]
-    hi = max(mins) or 1.0
-    cells = []
-    for p, gm in zip(have, mins):
-        h = max(4, round(58 * gm / hi))
-        cells.append(
-            f'<td style="vertical-align:bottom;text-align:center;padding:0 3px;">'
-            f'<div style="height:{h}px;background:{ACCENT};'
-            f'border-radius:2px 2px 0 0;"></div>'
-            f'<div style="font-size:10px;color:#999999;margin-top:4px;">'
-            f'{escape(f"{p.week_start:%m/%d}")}</div></td>')
-    return ('<div style="font-size:12px;color:#666666;margin:6px 0 2px;">'
-            'Gap to sub-3 by week (shorter = closer)</div>'
-            '<table role="presentation" cellpadding="0" cellspacing="0" '
-            'style="width:100%;border-collapse:collapse;">'
-            f'<tr>{"".join(cells)}</tr></table>')
+    bars = [(max(0.0, p.gap_seconds / 60), f"{p.week_start:%m/%d}", None)
+            for p in have]
+    return _bar_chart_html(bars, "Gap to sub-3 by week (shorter = closer)")
 
 
 def _trend_html(tr: "T.TrendReport") -> str:
@@ -316,9 +328,14 @@ def render_html(runs: list[dict], today: date,
                  'No qualifying best-effort data yet — log a hard effort.</p>')
 
     p.append(_h2("Weekly volume"))
-    vol_rows = [[f"{w.week_start:%b %d}", f"{w.miles:.1f}", str(w.runs),
-                 f"{w.long_run_miles:.1f}"] for w in weeks[-8:]]
-    p.append(_html_table(["Week", "Miles", "Runs", "Long"], vol_rows))
+    vol_weeks = weeks[-8:]
+    if vol_weeks:
+        bars = [(w.miles, f"{w.week_start:%m/%d}", f"{w.miles:.0f}")
+                for w in vol_weeks]
+        p.append(_bar_chart_html(bars, "Miles per week"))
+    else:
+        p.append('<p style="font-size:14px;color:#666666;">'
+                 'No runs logged yet.</p>')
 
     p.append('</div></body></html>')
     return "".join(p)
