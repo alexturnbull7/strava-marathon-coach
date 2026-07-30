@@ -96,9 +96,11 @@ strips inline SVG, so no `<svg>` is used).
 
 ### Weekly volume
 
-The HTML brief shows weekly volume (last 8 weeks) as an email-safe **bar graph**
-— mileage-labelled bars built from HTML cells, same no-SVG technique as the
-sparkline. The plain-text/markdown fallback keeps the weekly-volume table.
+The HTML brief shows weekly volume (last 8 weeks) as an email-safe **area/line
+chart** — the 8 points are interpolated into many thin, gapless HTML cells so
+the silhouette reads as a filled line while still rendering in Gmail (which
+strips SVG/canvas). The plain-text/markdown fallback keeps the weekly-volume
+table.
 
 ## Daily email at noon (launchd)
 

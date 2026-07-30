@@ -232,6 +232,40 @@ def _bar_chart_html(bars: list, caption: str) -> str:
             f'<tr>{"".join(cells)}</tr></table>')
 
 
+def _area_chart_html(values: list, labels: list, caption: str,
+                     steps: int = 6) -> str:
+    """Email-safe area/line chart. Gmail can't render SVG, so the line is
+    approximated by interpolating between points into many thin, gapless
+    table-cell bars — the silhouette reads as a filled line. `labels` are the
+    x-axis labels for the original (pre-interpolation) points."""
+    if not values:
+        return (f'<div style="font-size:12px;color:#666666;margin:6px 0 2px;">'
+                f'{escape(caption)}</div>' if caption else "")
+    hi = max((max(0.0, v) for v in values), default=0.0) or 1.0
+    # Interpolate consecutive points into `steps` sub-values each.
+    interp = []
+    for i in range(len(values) - 1):
+        for k in range(steps):
+            t = k / steps
+            interp.append(values[i] * (1 - t) + values[i + 1] * t)
+    interp.append(values[-1])
+    cells = "".join(
+        f'<td style="vertical-align:bottom;padding:0;">'
+        f'<div style="height:{max(2, round(58 * max(0.0, v) / hi))}px;'
+        f'background:{ACCENT};"></div></td>' for v in interp)
+    label_cells = "".join(
+        f'<td style="text-align:center;font-size:10px;color:#999999;'
+        f'padding-top:4px;">{escape(lab)}</td>' for lab in labels)
+    cap = (f'<div style="font-size:12px;color:#666666;margin:6px 0 2px;">'
+           f'{escape(caption)}</div>' if caption else "")
+    return (cap + '<table role="presentation" cellpadding="0" cellspacing="0" '
+            'style="width:100%;border-collapse:collapse;">'
+            f'<tr>{cells}</tr></table>'
+            '<table role="presentation" cellpadding="0" cellspacing="0" '
+            'style="width:100%;border-collapse:collapse;">'
+            f'<tr>{label_cells}</tr></table>')
+
+
 def _trend_bars_html(points: list) -> str:
     """Email-safe projection sparkline (gap to sub-3 per week)."""
     have = [p for p in points if p.gap_seconds is not None]
@@ -373,9 +407,9 @@ def render_html(runs: list[dict], today: date,
     p.append(_h2("Weekly volume"))
     vol_weeks = weeks[-8:]
     if vol_weeks:
-        bars = [(w.miles, f"{w.week_start:%m/%d}", f"{w.miles:.0f}")
-                for w in vol_weeks]
-        p.append(_bar_chart_html(bars, "Miles per week"))
+        p.append(_area_chart_html(
+            [w.miles for w in vol_weeks],
+            [f"{w.week_start:%m/%d}" for w in vol_weeks], "Miles per week"))
     else:
         p.append('<p style="font-size:14px;color:#666666;">'
                  'No runs logged yet.</p>')

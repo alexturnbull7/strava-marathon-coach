@@ -140,6 +140,19 @@ class TestRenderHtml(unittest.TestCase):
         html = B.render_html([], date(2026, 7, 21))
         self.assertIn("No runs logged yet", html)
 
+    def test_area_chart_interpolates_and_email_safe(self):
+        html = B._area_chart_html([10.0, 20.0, 15.0], ["a", "b", "c"], "cap")
+        self.assertIn("cap", html)
+        self.assertNotIn("<svg", html)
+        self.assertIn(">a<", html)
+        self.assertIn(">c<", html)
+        # interpolation yields many more bar cells than the 3 input points
+        self.assertGreater(html.count("vertical-align:bottom"), 3)
+        self.assertIn("cap", B._area_chart_html([], [], "cap"))   # empty ok
+        # single point and all-zeros must not crash
+        self.assertIn(">x<", B._area_chart_html([15.0], ["x"], "cap"))
+        self.assertIn("cap", B._area_chart_html([0.0, 0.0], ["a", "b"], "cap"))
+
     def test_bar_chart_helper_values_and_empty(self):
         html = B._bar_chart_html([(10.0, "Jul 06", "10"),
                                   (20.0, "Jul 13", "20")], "cap")
